@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { mealPlanAPI, recipeAPI } from "../services/api";
+import { mealPlanAPI, recipeAPI, onFreshData } from "../services/api";
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -276,6 +276,11 @@ export function SavedPlans() {
 
   useEffect(() => {
     loadData();
+    // The list first shows what's saved on this device; when the background
+    // check finds newer plans (added on another device, say), show them.
+    return onFreshData("/meal-plans", (data) => {
+      if (data?.mealPlans) setMealPlans(data.mealPlans);
+    });
   }, []);
 
   const loadData = async () => {
