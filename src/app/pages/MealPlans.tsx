@@ -1,13 +1,48 @@
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../components/ui/dialog";
-import { Plus, Sparkles, Shuffle, PenLine, ClipboardList } from "lucide-react";
+import { Plus, Sparkles, Shuffle, PenLine, CalendarDays, PartyPopper, ArrowLeft } from "lucide-react";
 import { toast } from "sonner";
 import { mealPlanAPI } from "../services/api";
 import { SavedPlans } from "./SavedPlans";
 import { TinderStyle } from "./TinderStyle";
 import { MealPlanner } from "./MealPlanner";
+
+// One choice in the Add Meal Plan dialog. Same look for every option.
+function OptionCard({
+  icon: Icon,
+  title,
+  description,
+  onClick,
+  disabled,
+}: {
+  icon: ComponentType<{ className?: string }>;
+  title: string;
+  description: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+    >
+      <div className="flex items-start gap-4">
+        <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
+          <Icon className="w-6 h-6 text-primary" />
+        </div>
+        <div className="flex-1">
+          <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
+            {title}
+          </h3>
+          <p className="text-sm text-muted-foreground">{description}</p>
+        </div>
+      </div>
+    </button>
+  );
+}
 
 export function MealPlans() {
   const navigate = useNavigate();
@@ -16,6 +51,7 @@ export function MealPlans() {
   const [showRouletteFullscreen, setShowRouletteFullscreen] = useState(false);
   const [isCreatingManualPlan, setIsCreatingManualPlan] = useState(false);
   const [isCreatingMenu, setIsCreatingMenu] = useState(false);
+  const [addStep, setAddStep] = useState<"choose" | "weekly">("choose");
 
   // A menu is a free-form board for one occasion (a brunch, hot pot night, a
   // holiday): sections of ideas that recipes can be pulled into over time.
@@ -37,6 +73,7 @@ export function MealPlans() {
         meals: [],
       });
       setShowGenerateDialog(false);
+      setAddStep("choose");
       navigate(`/menus/${newPlan.id}`);
     } catch (error) {
       console.error("Failed to create menu:", error);
@@ -117,105 +154,82 @@ export function MealPlans() {
         <SavedPlans />
       </div>
 
-      {/* Add Meal Plan Dialog - Choose How */}
-      <Dialog open={showGenerateDialog} onOpenChange={setShowGenerateDialog}>
+      {/* Add Meal Plan Dialog: first weekly vs special occasion, then how */}
+      <Dialog
+        open={showGenerateDialog}
+        onOpenChange={(open) => {
+          setShowGenerateDialog(open);
+          if (!open) setAddStep("choose");
+        }}
+      >
         <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Meal Plan</DialogTitle>
-            <DialogDescription>
-              Pick how you'd like to build your meal plan
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="grid gap-4">
-            {/* Manual */}
-            <button
-              onClick={handleCreateManualPlan}
-              disabled={isCreatingManualPlan}
-              className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <PenLine className="w-6 h-6 text-primary" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
-                    Manually Create
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Start with a blank meal plan and add recipes yourself.
-                  </p>
-                </div>
+          {addStep === "choose" ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Add Meal Plan</DialogTitle>
+                <DialogDescription>What are you planning?</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4">
+                <OptionCard
+                  icon={CalendarDays}
+                  title="Weekly Meal Plan"
+                  description="Your everyday meals for the week. Pick recipes yourself or get a little help."
+                  onClick={() => setAddStep("weekly")}
+                />
+                <OptionCard
+                  icon={PartyPopper}
+                  title="Special Occasion"
+                  description="A holiday, brunch or hot pot night. Jot down ideas and add recipes as you find them."
+                  onClick={handleCreateMenu}
+                  disabled={isCreatingMenu}
+                />
               </div>
-            </button>
-
-            {/* Menu board */}
-            <button
-              onClick={handleCreateMenu}
-              disabled={isCreatingMenu}
-              className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed"
-            >
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <ClipboardList className="w-6 h-6 text-primary" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
-                    Plan a Menu
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    For a brunch, hot pot night or holiday. Jot down ideas and add recipes as you find them.
-                  </p>
-                </div>
+            </>
+          ) : (
+            <>
+              <DialogHeader>
+                <button
+                  type="button"
+                  onClick={() => setAddStep("choose")}
+                  className="self-start -ml-1 mb-1 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Back
+                </button>
+                <DialogTitle>Weekly Meal Plan</DialogTitle>
+                <DialogDescription>Pick how you'd like to build it</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-4">
+                <OptionCard
+                  icon={PenLine}
+                  title="Manually Create"
+                  description="Start with a blank meal plan and add recipes yourself."
+                  onClick={handleCreateManualPlan}
+                  disabled={isCreatingManualPlan}
+                />
+                <OptionCard
+                  icon={Sparkles}
+                  title="Tinder Style"
+                  description="Swipe through recipes one by one. Like what you want, skip what you don't."
+                  onClick={() => {
+                    setShowGenerateDialog(false);
+                    setAddStep("choose");
+                    setShowTinderFullscreen(true);
+                  }}
+                />
+                <OptionCard
+                  icon={Shuffle}
+                  title="Roulette Style"
+                  description="Set your preferences and let AI generate a complete meal plan for you."
+                  onClick={() => {
+                    setShowGenerateDialog(false);
+                    setAddStep("choose");
+                    setShowRouletteFullscreen(true);
+                  }}
+                />
               </div>
-            </button>
-
-            {/* Tinder Style */}
-            <button
-              onClick={() => {
-                setShowGenerateDialog(false);
-                setShowTinderFullscreen(true);
-              }}
-              className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all"
-            >
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <Sparkles className="w-6 h-6 text-primary" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
-                    Tinder Style
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Swipe through recipes one by one. Like what you want, skip what you don't.
-                  </p>
-                </div>
-              </div>
-            </button>
-
-            {/* Roulette Style */}
-            <button
-              onClick={() => {
-                setShowGenerateDialog(false);
-                setShowRouletteFullscreen(true);
-              }}
-              className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all"
-            >
-              <div className="flex items-start gap-4">
-                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <Shuffle className="w-6 h-6 text-primary" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
-                    Roulette Style
-                  </h3>
-                  <p className="text-sm text-muted-foreground">
-                    Set your preferences and let AI generate a complete meal plan for you.
-                  </p>
-                </div>
-              </div>
-            </button>
-          </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </>

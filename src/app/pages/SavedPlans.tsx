@@ -592,7 +592,7 @@ export function SavedPlans() {
           </div>
           {menuPlans.length > 0 && (
             <>
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Menus</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Special occasions</h2>
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 mb-10">
                 {menuPlans.map((plan) => {
                   const itemCount = countMenuItems(plan);

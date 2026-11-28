@@ -18,6 +18,7 @@ import {
   Loader2,
   MoreHorizontal,
   NotebookPen,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -114,6 +115,130 @@ function RecipePicker({
   );
 }
 
+// ---------- Photos (shared by items and sections) ----------
+
+function PhotoGrid({ photos, onChange }: { photos: string[]; onChange: (photos: string[]) => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [isAdding, setIsAdding] = useState(false);
+
+  const handleFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setIsAdding(true);
+    try {
+      const added: string[] = [];
+      for (const file of files) {
+        const raw = await readFileAsDataUrl(file);
+        // Small on purpose: these are reminders (a brand, a package), and they
+        // load with the whole list of plans.
+        added.push(await compressImage(raw, 480, 480, 0.6));
+      }
+      onChange([...photos, ...added]);
+    } catch (error) {
+      console.error("Failed to add photo", error);
+      toast.error("Couldn't add that photo");
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  return (
+    <div>
+      <Label className="mb-2 block">Photos</Label>
+      <div className="grid grid-cols-4 gap-2">
+        {photos.map((photo, index) => (
+          <div key={index} className="relative aspect-square">
+            <img src={photo} alt="" className="w-full h-full object-cover rounded-lg" />
+            <button
+              type="button"
+              aria-label="Remove photo"
+              onClick={() => onChange(photos.filter((_, i) => i !== index))}
+              className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={isAdding}
+          className="aspect-square rounded-lg border-2 border-dashed border-border/70 flex flex-col items-center justify-center gap-1 text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
+        >
+          {isAdding ? <Loader2 className="w-5 h-5 animate-spin" /> : <ImagePlus className="w-5 h-5" />}
+          <span className="text-[11px]">Add</span>
+        </button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={handleFiles} />
+    </div>
+  );
+}
+
+// ---------- Section editor (name, note, photos) ----------
+
+function SectionEditor({
+  section,
+  onChange,
+  onDelete,
+  onClose,
+}: {
+  section: MenuSection | null;
+  onChange: (section: MenuSection) => void;
+  onDelete: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open={!!section} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className="sm:max-w-md max-h-[90vh] overflow-y-auto"
+        onOpenAutoFocus={(e) => e.preventDefault()}
+      >
+        <DialogHeader>
+          <DialogTitle>Edit section</DialogTitle>
+          <DialogDescription className="sr-only">Change the name, note or photos</DialogDescription>
+        </DialogHeader>
+        {section && (
+          <div className="space-y-5">
+            <div>
+              <Label htmlFor="menu-section-title">Name</Label>
+              <Input
+                id="menu-section-title"
+                value={section.title}
+                onChange={(e) => onChange({ ...section, title: e.target.value })}
+                placeholder="e.g. Broth"
+              />
+            </div>
+            <div>
+              <Label htmlFor="menu-section-note">Note</Label>
+              <Textarea
+                id="menu-section-note"
+                value={section.note || ""}
+                onChange={(e) => onChange({ ...section, note: e.target.value || undefined })}
+                placeholder="Anything about this part of the meal…"
+                rows={3}
+              />
+            </div>
+            <PhotoGrid
+              photos={section.photos || []}
+              onChange={(photos) => onChange({ ...section, photos: photos.length ? photos : undefined })}
+            />
+            <div className="flex items-center justify-between pt-2">
+              <Button variant="ghost" onClick={onDelete} className="text-red-600 hover:text-red-600 -ml-2">
+                <Trash2 className="w-4 h-4 mr-2" />
+                Delete section
+              </Button>
+              <Button onClick={onClose} className="rounded-lg">
+                Done
+              </Button>
+            </div>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 // ---------- Item editor ----------
 
 function ItemEditor({
@@ -131,32 +256,6 @@ function ItemEditor({
   onClose: () => void;
   onPickRecipe: () => void;
 }) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [isAddingPhotos, setIsAddingPhotos] = useState(false);
-
-  const handlePhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!item) return;
-    const files = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (files.length === 0) return;
-    setIsAddingPhotos(true);
-    try {
-      const added: string[] = [];
-      for (const file of files) {
-        const raw = await readFileAsDataUrl(file);
-        // Small on purpose: these are reminders (a brand, a package), and they
-        // load with the whole list of plans.
-        added.push(await compressImage(raw, 480, 480, 0.6));
-      }
-      onChange({ ...item, photos: [...(item.photos || []), ...added] });
-    } catch (error) {
-      console.error("Failed to add photo", error);
-      toast.error("Couldn't add that photo");
-    } finally {
-      setIsAddingPhotos(false);
-    }
-  };
-
   return (
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
       <DialogContent
@@ -191,36 +290,10 @@ function ItemEditor({
               />
             </div>
 
-            <div>
-              <Label className="mb-2 block">Photos</Label>
-              <div className="grid grid-cols-4 gap-2">
-                {(item.photos || []).map((photo, index) => (
-                  <div key={index} className="relative aspect-square">
-                    <img src={photo} alt="" className="w-full h-full object-cover rounded-lg" />
-                    <button
-                      type="button"
-                      aria-label="Remove photo"
-                      onClick={() =>
-                        onChange({ ...item, photos: (item.photos || []).filter((_, i) => i !== index) })
-                      }
-                      className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={isAddingPhotos}
-                  className="aspect-square rounded-lg border-2 border-dashed border-border/70 flex flex-col items-center justify-center gap-1 text-muted-foreground hover:border-primary/40 hover:text-primary transition-colors"
-                >
-                  {isAddingPhotos ? <Loader2 className="w-5 h-5 animate-spin" /> : <ImagePlus className="w-5 h-5" />}
-                  <span className="text-[11px]">Add</span>
-                </button>
-              </div>
-              <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={handlePhotos} />
-            </div>
+            <PhotoGrid
+              photos={item.photos || []}
+              onChange={(photos) => onChange({ ...item, photos: photos.length ? photos : undefined })}
+            />
 
             <div>
               <Label className="mb-2 block">Recipe</Label>
@@ -278,6 +351,7 @@ function SectionCard({
   section,
   recipesById,
   onRename,
+  onEdit,
   onDelete,
   onAddItem,
   onOpenItem,
@@ -286,6 +360,7 @@ function SectionCard({
   section: MenuSection;
   recipesById: Map<string, Recipe>;
   onRename: (title: string) => void;
+  onEdit: () => void;
   onDelete: () => void;
   onAddItem: (text: string) => void;
   onOpenItem: (itemId: string) => void;
@@ -322,12 +397,31 @@ function SectionCard({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-40">
+              <DropdownMenuItem onSelect={onEdit}>
+                <Pencil className="w-4 h-4 mr-2" />
+                {section.note || section.photos?.length ? "Edit note or photos" : "Add note or photos"}
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={onDelete} className="text-red-600 focus:text-red-600">
                 <Trash2 className="w-4 h-4 mr-2" /> Delete section
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+
+        {(section.note || (section.photos && section.photos.length > 0)) && (
+          <button type="button" onClick={onEdit} className="w-full text-left mb-3 space-y-2">
+            {section.note && (
+              <p className="text-sm text-muted-foreground whitespace-pre-wrap">{section.note}</p>
+            )}
+            {section.photos && section.photos.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto">
+                {section.photos.map((photo, index) => (
+                  <img key={index} src={photo} alt="" className="w-16 h-16 rounded-lg object-cover shrink-0" />
+                ))}
+              </div>
+            )}
+          </button>
+        )}
 
         {section.items.length > 0 && (
           <ul className="-mx-2 mb-2">
@@ -414,6 +508,7 @@ export function MenuBoard() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [openItemId, setOpenItemId] = useState<string | null>(null);
+  const [openSectionId, setOpenSectionId] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const dateRef = useRef<HTMLInputElement>(null);
 
@@ -482,6 +577,7 @@ export function MenuBoard() {
     setBoard({ ...board, sections: [...board.sections, { id: newId(), title, items: [] }] });
 
   const deleteSection = (section: MenuSection) => {
+    setOpenSectionId(null);
     if (section.items.length > 0 && !confirm(`Delete "${section.title || "this section"}" and its ${section.items.length} ${section.items.length === 1 ? "item" : "items"}?`)) {
       return;
     }
@@ -641,6 +737,7 @@ export function MenuBoard() {
               section={section}
               recipesById={recipesById}
               onRename={(title) => updateSection(section.id, (s) => ({ ...s, title }))}
+              onEdit={() => setOpenSectionId(section.id)}
               onDelete={() => deleteSection(section)}
               onAddItem={(text) => addItem(section.id, { text })}
               onOpenItem={setOpenItemId}
@@ -672,6 +769,16 @@ export function MenuBoard() {
           />
         </CardContent>
       </Card>
+
+      <SectionEditor
+        section={board.sections.find((s) => s.id === openSectionId) || null}
+        onChange={(next) => updateSection(next.id, () => next)}
+        onDelete={() => {
+          const section = board.sections.find((s) => s.id === openSectionId);
+          if (section) deleteSection(section);
+        }}
+        onClose={() => setOpenSectionId(null)}
+      />
 
       <ItemEditor
         item={openItem}

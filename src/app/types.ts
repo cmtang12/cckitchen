@@ -93,6 +93,8 @@ export interface MenuBoard {
 export interface MenuSection {
   id: string;
   title: string; // e.g. "Mains", "Broth", "Drinks"
+  note?: string;
+  photos?: string[]; // small compressed data URLs
   items: MenuItem[];
 }
 
