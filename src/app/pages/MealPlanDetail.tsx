@@ -129,6 +129,10 @@ export function MealPlanDetail() {
         mealPlanAPI.getById(id),
         recipeAPI.getAll(),
       ]);
+      if (planData?.kind === "menu") {
+        navigate(`/menus/${planData.id}`, { replace: true });
+        return;
+      }
       setMealPlan(planData);
       setRecipes(recipesData);
     } catch (error) {

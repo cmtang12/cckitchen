@@ -45,7 +45,7 @@ function MultiRecipeDialog({
   const loadMealPlans = async () => {
     try {
       setIsLoading(true);
-      const plansData = await mealPlanAPI.getAll();
+      const plansData = (await mealPlanAPI.getAll()).filter((p) => p.kind !== "menu");
       setMealPlans(plansData);
     } catch (error) {
       console.error("Failed to load meal plans:", error);

@@ -24,6 +24,7 @@ import { tagLabel, methodLabel } from "../utils/recipeOptions";
 import { RecipeImage } from "../components/RecipeImage";
 import { hasPhoto } from "../services/recipeImages";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "../components/ui/dropdown-menu";
+import { countMenuItems, formatMenuDate } from "../utils/menu";
 
 const RECIPE_CARD_TYPE = "RECIPE_CARD";
 
@@ -390,6 +391,10 @@ export function SavedPlans() {
     }
   });
 
+  // Menus (free-form planning boards) are listed apart from weekly plans.
+  const menuPlans = sortedMealPlans.filter((p) => p.kind === "menu");
+  const weeklyPlans = sortedMealPlans.filter((p) => p.kind !== "menu");
+
   // Group meals by mealGroupId
   const groupMeals = (meals: PlannedMeal[]) => {
     const groups: { [key: string]: PlannedMeal[] } = {};
@@ -585,8 +590,96 @@ export function SavedPlans() {
               </SelectContent>
             </Select>
           </div>
+          {menuPlans.length > 0 && (
+            <>
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Menus</h2>
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3 mb-10">
+                {menuPlans.map((plan) => {
+                  const itemCount = countMenuItems(plan);
+                  const items = (plan.menu?.sections || []).flatMap((sec) => sec.items);
+                  return (
+                    <Card
+                      key={plan.id}
+                      className="border-border/50 overflow-hidden hover:border-primary/30 transition-all group"
+                    >
+                      <CardContent className="p-6 relative">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label="More actions"
+                              className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                            >
+                              <MoreHorizontal className="w-5 h-5" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="min-w-40">
+                            <DropdownMenuItem
+                              onSelect={() => handleDeletePlan(plan.id)}
+                              className="text-red-600 focus:text-red-600"
+                            >
+                              <Trash2 className="w-4 h-4 mr-2" /> Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
+                        <Link to={`/menus/${plan.id}`} className="block">
+                          <div className="mb-4 pr-8">
+                            <h3 className="text-lg font-semibold text-foreground mb-2 group-hover:text-primary transition-colors">
+                              {plan.name || "Untitled menu"}
+                            </h3>
+                            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                              <span>{itemCount} {itemCount === 1 ? "item" : "items"}</span>
+                              <span>·</span>
+                              <span>
+                                {plan.menu?.date
+                                  ? formatMenuDate(plan.menu.date)
+                                  : new Date(plan.dateCreated).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
+                              </span>
+                            </div>
+                          </div>
+
+                          {items.length > 0 ? (
+                            <div className="space-y-2">
+                              {items.slice(0, 3).map((item) => {
+                                const recipe = item.recipeId ? getRecipeById(item.recipeId) : undefined;
+                                return (
+                                  <div key={item.id} className="flex items-center gap-3 p-2 rounded-lg">
+                                    {recipe && hasPhoto(recipe) ? (
+                                      <RecipeImage recipe={recipe} alt="" className="w-12 h-12 rounded object-cover" />
+                                    ) : item.photos?.[0] ? (
+                                      <img src={item.photos[0]} alt="" className="w-12 h-12 rounded object-cover" />
+                                    ) : null}
+                                    <p className="flex-1 min-w-0 text-sm font-medium text-foreground truncate">
+                                      {item.text || recipe?.name || "Untitled"}
+                                    </p>
+                                  </div>
+                                );
+                              })}
+                              {items.length > 3 && (
+                                <p className="text-xs text-muted-foreground text-center py-1">
+                                  +{items.length - 3} more
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="text-center py-8">
+                              <p className="text-sm text-muted-foreground">No items yet</p>
+                            </div>
+                          )}
+                        </Link>
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+              {weeklyPlans.length > 0 && (
+                <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-3">Weekly plans</h2>
+              )}
+            </>
+          )}
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {sortedMealPlans.map((plan) => {
+          {weeklyPlans.map((plan) => {
             const recipeCount = plan.meals.length;
             const planRecipes = plan.meals
               .map((m) => getRecipeById(m.recipeId))

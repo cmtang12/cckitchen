@@ -10,6 +10,7 @@ const RecipeDetail = lazy(() => import("./pages/RecipeDetail").then(m => ({ defa
 const ImportRecipe = lazy(() => import("./pages/ImportRecipe").then(m => ({ default: m.ImportRecipe })));
 const MealPlans = lazy(() => import("./pages/MealPlans").then(m => ({ default: m.MealPlans })));
 const MealPlanDetail = lazy(() => import("./pages/MealPlanDetail").then(m => ({ default: m.MealPlanDetail })));
+const MenuBoard = lazy(() => import("./pages/MenuBoard").then(m => ({ default: m.MenuBoard })));
 const EditMealPlan = lazy(() => import("./pages/EditMealPlan").then(m => ({ default: m.EditMealPlan })));
 const GroceryList = lazy(() => import("./pages/GroceryList").then(m => ({ default: m.GroceryList })));
 // Dashboard pulls in recharts, which is otherwise dead weight on every other page.
@@ -90,6 +91,14 @@ export const router = createBrowserRouter([
         element: (
           <Suspense fallback={<LoadingFallback />}>
             <MealPlanDetail />
+          </Suspense>
+        )
+      },
+      {
+        path: "menus/:id",
+        element: (
+          <Suspense fallback={<LoadingFallback />}>
+            <MenuBoard />
           </Suspense>
         )
       },

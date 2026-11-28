@@ -307,7 +307,7 @@ export function GroceryList() {
     try {
       setIsLoading(true);
       const [plansData, recipesData] = await Promise.all([
-        mealPlanAPI.getAll(),
+        mealPlanAPI.getAll().then((ps) => ps.filter((p) => p.kind !== "menu")), // menus are planning boards, not weekly plans
         recipeAPI.getAll(),
       ]);
       setMealPlans(plansData);

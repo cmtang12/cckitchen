@@ -79,6 +79,29 @@ export interface MealPlan {
   meals: PlannedMeal[];
   aiInsights?: AIInsights;
   notes?: string; // Freeform notes about the plan as a whole (e.g. prep tips)
+  // "menu" plans are free-form planning boards (a brunch, hot pot night, a
+  // holiday) instead of a weekly list of recipes. Missing means a weekly plan.
+  kind?: 'week' | 'menu';
+  menu?: MenuBoard;
+}
+
+export interface MenuBoard {
+  date?: string; // yyyy-mm-dd, optional
+  sections: MenuSection[];
+}
+
+export interface MenuSection {
+  id: string;
+  title: string; // e.g. "Mains", "Broth", "Drinks"
+  items: MenuItem[];
+}
+
+export interface MenuItem {
+  id: string;
+  text: string; // the idea, e.g. "Karaage" or "Thinly sliced pork belly"
+  note?: string; // where to buy, brand, amount...
+  photos?: string[]; // small compressed data URLs
+  recipeId?: string; // linked once a recipe is found
 }
 
 export interface PlannedMeal {

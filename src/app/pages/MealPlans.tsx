@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../components/ui/dialog";
-import { Plus, Sparkles, Shuffle, PenLine } from "lucide-react";
+import { Plus, Sparkles, Shuffle, PenLine, ClipboardList } from "lucide-react";
 import { toast } from "sonner";
 import { mealPlanAPI } from "../services/api";
 import { SavedPlans } from "./SavedPlans";
@@ -15,6 +15,36 @@ export function MealPlans() {
   const [showTinderFullscreen, setShowTinderFullscreen] = useState(false);
   const [showRouletteFullscreen, setShowRouletteFullscreen] = useState(false);
   const [isCreatingManualPlan, setIsCreatingManualPlan] = useState(false);
+  const [isCreatingMenu, setIsCreatingMenu] = useState(false);
+
+  // A menu is a free-form board for one occasion (a brunch, hot pot night, a
+  // holiday): sections of ideas that recipes can be pulled into over time.
+  const handleCreateMenu = async () => {
+    try {
+      setIsCreatingMenu(true);
+      const newPlan = await mealPlanAPI.create({
+        name: "",
+        kind: "menu",
+        menu: { sections: [] },
+        rules: {
+          allergyFriendlyOnly: false,
+          highProtein: false,
+          preferredCookingMethods: [],
+          mealsPerWeek: 0,
+          requiredTags: [],
+          excludedTags: [],
+        },
+        meals: [],
+      });
+      setShowGenerateDialog(false);
+      navigate(`/menus/${newPlan.id}`);
+    } catch (error) {
+      console.error("Failed to create menu:", error);
+      toast.error("Failed to create menu");
+    } finally {
+      setIsCreatingMenu(false);
+    }
+  };
 
   const handleCreateManualPlan = async () => {
     try {
@@ -114,6 +144,27 @@ export function MealPlans() {
                   </h3>
                   <p className="text-sm text-muted-foreground">
                     Start with a blank meal plan and add recipes yourself.
+                  </p>
+                </div>
+              </div>
+            </button>
+
+            {/* Menu board */}
+            <button
+              onClick={handleCreateMenu}
+              disabled={isCreatingMenu}
+              className="group relative overflow-hidden rounded-xl border-2 border-border/50 hover:border-primary/40 bg-card hover:bg-primary/5 p-6 text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              <div className="flex items-start gap-4">
+                <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <ClipboardList className="w-6 h-6 text-primary" />
+                </div>
+                <div className="flex-1">
+                  <h3 className="text-lg font-semibold text-foreground mb-1 group-hover:text-primary transition-colors">
+                    Plan a Menu
+                  </h3>
+                  <p className="text-sm text-muted-foreground">
+                    For a brunch, hot pot night or holiday. Jot down ideas and add recipes as you find them.
                   </p>
                 </div>
               </div>
