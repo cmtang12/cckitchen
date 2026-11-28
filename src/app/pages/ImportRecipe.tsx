@@ -125,6 +125,25 @@ function RecipePhotoScanner({
   );
 }
 
+// Best-guess recipe name from a URL slug, e.g.
+// https://site.com/recipes/easy-chicken-curry/ -> "Easy Chicken Curry".
+function guessNameFromUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl.trim());
+    const segments = u.pathname.split("/").filter(Boolean);
+    const slug = [...segments].reverse().find((seg) => /[a-z]/i.test(seg) && !/^(recipes?|p|reel|post)$/i.test(seg));
+    if (!slug) return "";
+    return decodeURIComponent(slug)
+      .replace(/\.(html?|php|aspx?)$/i, "")
+      .replace(/[-_+]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  } catch {
+    return "";
+  }
+}
+
 export function ImportRecipe() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<"url" | "photo" | "manual">("url");
@@ -174,18 +193,9 @@ export function ImportRecipe() {
     try {
       const extractedData = await extractionAPI.extractFromURL(url);
       
-      // Check if there was an error (but only block Instagram URLs)
+      // On an error, carry on to the review screen: it offers pasting the
+      // content or saving just the link.
       if (extractedData.error) {
-        // For Instagram, show helpful dialog and switch to manual paste tab
-        if (url.includes("instagram.com")) {
-          toast.error(extractedData.error, { duration: 8000 });
-          // Auto-switch to Instagram tab with URL pre-filled
-          setActiveTab("instagram");
-          setInstagramUrl(url);
-          return;
-        }
-        
-        // For other URLs with errors, show warning but continue to review screen
         console.warn("Extraction error:", extractedData.error);
       }
       
@@ -234,6 +244,9 @@ export function ImportRecipe() {
       }
       
       setSourceLink(url);
+      if (!extractedData.name) {
+        setRecipeName((prev) => prev || guessNameFromUrl(url));
+      }
       
       // Always show review screen (will show paste fallback if extraction failed)
       setShowReview(true);
@@ -242,12 +255,18 @@ export function ImportRecipe() {
       if (extractedData.name || (extractedData.ingredients && extractedData.ingredients.length > 0)) {
         toast.success("Recipe data extracted! Please review and fill in any missing details.");
       } else {
-        toast.warning("Could not extract recipe details. Please paste the recipe content below.");
+        toast.warning("Could not extract recipe details. Paste the content below, or just save the link.");
       }
       
     } catch (error) {
       console.error("Extraction error:", error);
-      toast.error("Failed to extract recipe. Please try again or enter manually.");
+      // Still go to the fallback screen so the link can be saved on its own
+      // (or the recipe text pasted in).
+      setIngredients([""]);
+      setInstructions([""]);
+      setSourceLink(url.trim());
+      setShowReview(true);
+      toast.warning("Could not extract this recipe. You can paste the content or just save the link.");
     } finally {
       setIsExtracting(false);
     }
@@ -742,6 +761,47 @@ export function ImportRecipe() {
     );
   };
 
+  // Save just a name + link, for when extraction didn't work and the user
+  // doesn't want to paste the content in.
+  const handleSaveLinkOnly = async () => {
+    const link = (sourceLink || url).trim();
+    const name = recipeName.trim() || guessNameFromUrl(link);
+    if (!name) {
+      toast.error("Please enter a recipe name");
+      return;
+    }
+    if (!link) {
+      toast.error("No link to save");
+      return;
+    }
+
+    setIsExtracting(true);
+    try {
+      await recipeAPI.create({
+        name,
+        servings,
+        cookingTime,
+        cookingMethod: selectedMethods,
+        category: selectedCategory,
+        mealComponent: selectedMealComponent,
+        cuisineTypes: selectedCuisineTypes.length > 0 ? selectedCuisineTypes : undefined,
+        ingredients: [],
+        instructions: [],
+        tags: selectedTags,
+        source: link,
+        image: recipeImage || undefined,
+        notes: notes || undefined,
+      });
+      toast.success(`Saved link to "${name}"`);
+      navigate("/");
+    } catch (error: any) {
+      console.error("[IMPORT RECIPE] Failed to save link-only recipe", error);
+      toast.error(`Failed to save recipe: ${error?.message || "Unknown error"}`);
+    } finally {
+      setIsExtracting(false);
+    }
+  };
+
   const handleSaveRecipe = async () => {
     try {
       // Validate required fields
@@ -749,18 +809,21 @@ export function ImportRecipe() {
         toast.error("Recipe name is required");
         return;
       }
-      
-      if (selectedMethods.length === 0) {
+
+      // With a source link, the details are optional: the link is the recipe.
+      const hasLink = !!sourceLink.trim();
+
+      if (!hasLink && selectedMethods.length === 0) {
         toast.error("Please select at least one cooking method");
         return;
       }
 
-      if (ingredients.filter(i => i.trim()).length === 0) {
+      if (!hasLink && ingredients.filter(i => i.trim()).length === 0) {
         toast.error("Please add at least one ingredient");
         return;
       }
 
-      if (instructions.filter(i => i.trim()).length === 0) {
+      if (!hasLink && instructions.filter(i => i.trim()).length === 0) {
         toast.error("Please add at least one instruction");
         return;
       }
@@ -925,6 +988,46 @@ export function ImportRecipe() {
                     </>
                   )}
                 </Button>
+
+                <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                  <div className="h-px flex-1 bg-border" />
+                  or
+                  <div className="h-px flex-1 bg-border" />
+                </div>
+
+                <div className="space-y-3 rounded-lg border border-border/50 p-4">
+                  <div className="flex items-start gap-3">
+                    <LinkIcon className="w-5 h-5 text-primary mt-0.5 shrink-0" />
+                    <div className="text-sm">
+                      <p className="font-medium text-foreground">Just save the link</p>
+                      <p className="text-muted-foreground break-all">
+                        {sourceLink || url}
+                      </p>
+                    </div>
+                  </div>
+                  <div>
+                    <Label htmlFor="link-only-name">Recipe name</Label>
+                    <Input
+                      id="link-only-name"
+                      value={recipeName}
+                      onChange={(e) => setRecipeName(e.target.value)}
+                      placeholder="What is this recipe called?"
+                      disabled={isExtracting}
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    onClick={handleSaveLinkOnly}
+                    disabled={isExtracting || !recipeName.trim()}
+                    className="w-full rounded-lg h-11"
+                  >
+                    <Check className="w-4 h-4 mr-2" />
+                    Save Link
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    You can add ingredients and steps later from the recipe page.
+                  </p>
+                </div>
 
                 <Button 
                   variant="outline" 

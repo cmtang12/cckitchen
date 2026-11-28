@@ -1026,6 +1026,11 @@ export function RecipeDetail() {
             <ChefHat className="w-5 h-5 text-primary" />
             <h2 className="text-lg font-semibold text-foreground">Ingredients</h2>
           </div>
+          {recipe.ingredients.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No ingredients saved yet{recipe.source ? " — see the original recipe link." : "."}
+            </p>
+          )}
           <ul className="space-y-2.5">
             {recipe.ingredients.map((ingredient) => (
               <li
@@ -1045,6 +1050,16 @@ export function RecipeDetail() {
         {/* Instructions */}
         <Card className="lg:col-span-2 border-border/50 p-6">
           <h2 className="text-lg font-semibold text-foreground mb-4">Instructions</h2>
+          {recipe.instructions.length === 0 && (
+            <p className="text-sm text-muted-foreground">
+              No steps saved yet.{" "}
+              {recipe.source && (
+                <a href={recipe.source} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
+                  Open the original recipe
+                </a>
+              )}
+            </p>
+          )}
           <ol className="space-y-4">
             {recipe.instructions.map((instruction, index) => (
               <li key={index} className="flex gap-3">

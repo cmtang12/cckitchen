@@ -271,15 +271,13 @@ app.post("/make-server-9a4224b7/recipes", async (c) => {
       return c.json({ error: "Recipe name is required" }, 400);
     }
 
-    if (!recipe.ingredients || recipe.ingredients.length === 0) {
-      console.error("[CREATE RECIPE] Missing ingredients");
-      return c.json({ error: "At least one ingredient is required" }, 400);
-    }
-
-    if (!recipe.instructions || recipe.instructions.length === 0) {
-      console.error("[CREATE RECIPE] Missing instructions");
-      return c.json({ error: "At least one instruction is required" }, 400);
-    }
+    // Ingredients and instructions are optional: a recipe can be saved as just a
+    // name + source link when extraction fails. Default to empty lists so the
+    // rest of the app can rely on them being arrays.
+    if (!Array.isArray(recipe.ingredients)) recipe.ingredients = [];
+    if (!Array.isArray(recipe.instructions)) recipe.instructions = [];
+    if (!Array.isArray(recipe.cookingMethod)) recipe.cookingMethod = [];
+    if (!Array.isArray(recipe.tags)) recipe.tags = [];
 
     if (!recipe.id) {
       recipe.id = crypto.randomUUID();
