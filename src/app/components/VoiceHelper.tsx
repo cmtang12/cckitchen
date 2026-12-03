@@ -23,9 +23,8 @@ function problemText(error: string) {
   const app = isHomeScreenApp() ? " Voice may not work in the home screen app: try opening the site in Safari." : "";
   switch (error) {
     case "not-allowed":
-      return `The microphone is blocked. On iPhone: Settings > Apps > Safari > Microphone, choose Ask or Allow, then reload.${app}`;
     case "service-not-allowed":
-      return `Speech recognition is turned off. On iPhone: Settings > General > Keyboard, turn on Enable Dictation.${app}`;
+      return `Your phone isn't letting websites use speech recognition.${app}`;
     case "audio-capture":
       return "Couldn't use the microphone. Another app may be using it.";
     case "network":
@@ -182,6 +181,8 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
       note(`error: ${e.error}${e.message ? ` (${e.message})` : ""}`);
       if (e.error === "no-speech" || e.error === "aborted") return;
       failed = e.error || "unknown";
+      // Permission refused: say so now. iPhones don't always send "end" after this.
+      if (failed === "not-allowed" || failed === "service-not-allowed") giveUp(failed);
     };
     rec.onend = () => {
       note("end");
@@ -392,6 +393,11 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
           )}
           <div className="min-w-0">
             <p className={`text-sm ${problem ? "text-[#b4533c]" : "text-muted-foreground"}`}>{problem || statusText}</p>
+            {status === "blocked" && (
+              <p className="mt-1 text-sm text-muted-foreground">
+                You can still talk: tap the box below, then the mic on your keyboard.
+              </p>
+            )}
             {problem && details && <p className="mt-1 text-xs text-muted-foreground break-words">Details: {details}</p>}
           </div>
         </div>

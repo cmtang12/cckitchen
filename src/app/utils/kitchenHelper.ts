@@ -173,7 +173,9 @@ function amountText(ing: Ingredient) {
 
 /** "fresh basil, chopped" -> "basil" */
 function displayName(ing: Ingredient) {
-  return clean(ing.name.replace(/\(.*?\)/g, " ").replace(/,.*$/, "")).replace(DESCRIPTORS, " ").replace(/\s+/g, " ").trim() || ing.name;
+  // Some recipes put the amount in the name: "1/3 cup brown sugar".
+  const name = readAmount(ing.name)?.rest || ing.name;
+  return clean(name.replace(/\(.*?\)/g, " ").replace(/,.*$/, "")).replace(DESCRIPTORS, " ").replace(/\s+/g, " ").trim() || ing.name;
 }
 
 function askedUnit(q: string): Unit | undefined {
@@ -580,7 +582,7 @@ export function forSpeech(text: string) {
 export function exampleQuestions(recipe: Recipe): string[] {
   const out: string[] = [];
   const spice = recipe.ingredients.find((i) => /salt|sugar|soy|sauce|oil|butter|flour|garlic/i.test(i.name)) ?? recipe.ingredients[0];
-  if (spice) out.push(`How much ${displayName(spice)}?`);
+  if (spice) out.push(`How much ${findSwap(clean(spice.name))?.name ?? displayName(spice)}?`);
   if (findTemps(recipe).some((t) => !t.internal)) out.push("What temperature is the oven?");
   else if (recipe.instructions.length) out.push("What's next?");
   const swappable = recipe.ingredients
