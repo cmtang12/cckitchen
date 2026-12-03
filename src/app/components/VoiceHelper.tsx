@@ -12,7 +12,30 @@ import { answerQuestion, exampleQuestions, forSpeech, type HelperAnswer } from "
 
 const QUIET_LIMIT = 60_000;
 
-type Status = "idle" | "listening" | "speaking" | "unsupported" | "blocked";
+type Status = "idle" | "starting" | "listening" | "speaking" | "unsupported" | "blocked";
+
+const isHomeScreenApp = () =>
+  typeof window !== "undefined" &&
+  ((navigator as any).standalone === true || window.matchMedia?.("(display-mode: standalone)").matches);
+
+/** What went wrong with the mic, in plain words. */
+function problemText(error: string) {
+  const app = isHomeScreenApp() ? " Voice may not work in the home screen app: try opening the site in Safari." : "";
+  switch (error) {
+    case "not-allowed":
+      return `The microphone is blocked. On iPhone: Settings > Apps > Safari > Microphone, choose Ask or Allow, then reload.${app}`;
+    case "service-not-allowed":
+      return `Speech recognition is turned off. On iPhone: Settings > General > Keyboard, turn on Enable Dictation.${app}`;
+    case "audio-capture":
+      return "Couldn't use the microphone. Another app may be using it.";
+    case "network":
+      return "Speech recognition needs an internet connection.";
+    case "no-start":
+      return `The microphone didn't start. Tap the mic to try again.${app}`;
+    default:
+      return `The microphone stopped (${error}). Tap the mic to try again.${app}`;
+  }
+}
 
 const SpeechRecognitionImpl: any =
   typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : undefined;
@@ -21,7 +44,10 @@ const SpeechRecognitionImpl: any =
  * Call from the tap that opens the helper. Phones only let a page talk after a
  * tap, so this says nothing once to unlock speaking.
  */
+let speechPrimed = false;
 export function primeSpeech() {
+  if (speechPrimed) return;
+  speechPrimed = true;
   try {
     const u = new SpeechSynthesisUtterance("");
     u.volume = 0;
@@ -44,6 +70,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const [heard, setHeard] = useState("");
   const [exchange, setExchange] = useState<{ question: string; answer: string } | null>(null);
   const [typed, setTyped] = useState("");
+  const [problem, setProblem] = useState("");
 
   // Speech callbacks outlive renders, so they read the latest values from refs.
   const props = useRef({ recipe, onGoToStep, onStartTimer });
@@ -59,10 +86,14 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const lastActive = useRef(Date.now());
   const recognition = useRef<any>(null);
   const restart = useRef<number | null>(null);
+  const watchdog = useRef<number | null>(null);
+  const failures = useRef(0);
 
   const stopListening = () => {
     if (restart.current) window.clearTimeout(restart.current);
+    if (watchdog.current) window.clearTimeout(watchdog.current);
     restart.current = null;
+    watchdog.current = null;
     const rec = recognition.current;
     recognition.current = null;
     if (rec) {
@@ -73,7 +104,8 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     }
   };
 
-  const listen = () => {
+  /** fromTap: the person tapped, so a failure is worth explaining. */
+  const listen = (fromTap = false) => {
     if (!SpeechRecognitionImpl || !isOpen.current || blocked.current) return;
     if (Date.now() - lastActive.current > QUIET_LIMIT) {
       handsFree.current = false;
@@ -87,7 +119,28 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     rec.continuous = false;
     rec.maxAlternatives = 1;
     let finalText = "";
+    let started = false;
+    let failed = "";
 
+    const giveUp = (error: string) => {
+      handsFree.current = false;
+      stopListening();
+      setHeard("");
+      if (fromTap || error === "not-allowed" || error === "service-not-allowed") setProblem(problemText(error));
+      if (error === "not-allowed" || error === "service-not-allowed") {
+        blocked.current = true;
+        setStatus("blocked");
+      } else {
+        setStatus("idle");
+      }
+    };
+
+    rec.onstart = () => {
+      started = true;
+      if (watchdog.current) window.clearTimeout(watchdog.current);
+      setProblem("");
+      setStatus("listening");
+    };
     rec.onresult = (e: any) => {
       let interim = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -96,22 +149,28 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
         else interim += text;
       }
       lastActive.current = Date.now();
+      failures.current = 0;
       setHeard(finalText || interim);
     };
     rec.onerror = (e: any) => {
-      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-        blocked.current = true;
-        handsFree.current = false;
-        setStatus("blocked");
-      }
+      // Hearing nothing is normal while cooking: just listen again.
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      failed = e.error || "unknown";
     };
     rec.onend = () => {
       recognition.current = null;
       if (!isOpen.current) return;
       if (finalText.trim()) {
         ask(finalText);
-      } else if (handsFree.current && !blocked.current) {
-        restart.current = window.setTimeout(listen, 250);
+        return;
+      }
+      if (failed) {
+        failures.current += 1;
+        // A one-off hiccup gets a retry; the same failure again means stop and say why.
+        if (failed === "not-allowed" || failed === "service-not-allowed" || failures.current >= 2) return giveUp(failed);
+      }
+      if (handsFree.current && !blocked.current) {
+        restart.current = window.setTimeout(() => listen(), 300);
       } else if (!blocked.current) {
         setStatus("idle");
       }
@@ -121,9 +180,13 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     try {
       rec.start();
       setHeard("");
-      setStatus("listening");
-    } catch {
-      setStatus("idle");
+      setStatus("starting");
+      // If the mic never reports that it started, don't sit there looking busy.
+      watchdog.current = window.setTimeout(() => {
+        if (!started && recognition.current === rec) giveUp("no-start");
+      }, 4000);
+    } catch (err: any) {
+      giveUp(err?.name === "NotAllowedError" ? "not-allowed" : "no-start");
     }
   };
 
@@ -175,8 +238,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   };
 
   const tapMic = () => {
-    primeSpeech();
-    if (status === "listening") {
+    if (status === "listening" || status === "starting") {
       handsFree.current = false;
       stopListening();
       setHeard("");
@@ -185,9 +247,12 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     }
     window.speechSynthesis?.cancel();
     blocked.current = false;
+    failures.current = 0;
+    setProblem("");
     handsFree.current = true;
     lastActive.current = Date.now();
-    listen();
+    // Start the mic right away, inside the tap: iPhones only allow it then.
+    listen(true);
   };
 
   // Start listening when opened; stop everything when closed.
@@ -197,9 +262,13 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
       setExchange(null);
       setHeard("");
       setTyped("");
+      setProblem("");
       blocked.current = false;
+      failures.current = 0;
       lastActive.current = Date.now();
       handsFree.current = !!SpeechRecognitionImpl;
+      // Try to start listening straight away. Some phones only allow the mic
+      // from a tap on the mic itself; then it quietly waits for that tap.
       if (SpeechRecognitionImpl) listen();
     } else {
       handsFree.current = false;
@@ -220,6 +289,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const examples = exampleQuestions(recipe);
   const statusText = {
     listening: "Listening…",
+    starting: "Starting the mic…",
     speaking: "Answering… tap the mic to cut in",
     idle: "Tap the mic to ask",
     unsupported: "Voice isn't available in this browser. Type your question instead.",
@@ -280,7 +350,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
             <button
               onClick={tapMic}
               className={`relative shrink-0 w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
-                status === "listening" ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary"
+                status === "listening" || status === "starting" ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary"
               }`}
               aria-label={status === "listening" ? "Stop listening" : "Ask out loud"}
             >
@@ -288,7 +358,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
               <Mic className="relative w-6 h-6" />
             </button>
           )}
-          <p className="text-sm text-muted-foreground">{statusText}</p>
+          <p className={`text-sm ${problem ? "text-[#b4533c]" : "text-muted-foreground"}`}>{problem || statusText}</p>
         </div>
 
         <form
