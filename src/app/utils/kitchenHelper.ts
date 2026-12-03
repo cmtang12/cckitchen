@@ -164,6 +164,28 @@ function unitLabel(unit: Unit, qty: number) {
   return UNIT_NAMES[unit][qty > 1.01 ? 1 : 0];
 }
 
+const pick = <T,>(options: T[]) => options[Math.floor(Math.random() * options.length)];
+
+/** "a, b and c" */
+function joinNatural(items: string[]) {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+const COUNT_UNITS = /^(lbs?|pounds?|oz|ounces?|g|grams?|kg|cans?|packages?|pkgs?|pinch(es)?|dash(es)?|cloves?|bunch(es)?|heads?|slices?|sticks?|sprigs?|stalks?|jars?|bottles?|handfuls?|quarts?|pints?|liters?|litres?)$/i;
+
+/** "1 1/2 tsp" + "kosher salt" -> "1 ½ teaspoons of kosher salt" */
+function niceAmount(ing: Ingredient) {
+  const amount = ing.amount?.trim();
+  const parsed = amount ? readAmount(amount) : undefined;
+  if (!parsed) return amountText(ing);
+  const name = ing.name.replace(/\s+/g, " ").trim();
+  if (parsed.unit) return `${prettyQty(parsed.qty)} ${unitLabel(parsed.unit, parsed.qty)} of ${name}`;
+  const rest = parsed.rest.trim();
+  if (!rest) return `${prettyQty(parsed.qty)} ${name}`;
+  return COUNT_UNITS.test(rest) ? `${prettyQty(parsed.qty)} ${rest} of ${name}` : `${prettyQty(parsed.qty)} ${rest} ${name}`;
+}
+
 function amountText(ing: Ingredient) {
   const amount = ing.amount?.trim();
   if (!amount) return ing.name;
@@ -195,10 +217,12 @@ function scaleFactor(q: string) {
 
 /** The first step that uses this ingredient, for "it goes in at step 3". */
 function stepUsing(recipe: Recipe, ing: Ingredient) {
-  const words = ingredientWords(ing.name);
-  const key = words[words.length - 1];
-  if (!key) return -1;
-  return recipe.instructions.findIndex((s) => questionWords(clean(s)).includes(key));
+  const words = ingredientWords(ing.name).reverse();
+  for (const key of words) {
+    const i = recipe.instructions.findIndex((s) => questionWords(clean(s)).includes(key));
+    if (i >= 0) return i;
+  }
+  return -1;
 }
 
 function answerAmount(recipe: Recipe, ing: Ingredient, q: string): string {
@@ -210,18 +234,18 @@ function answerAmount(recipe: Recipe, ing: Ingredient, q: string): string {
   const where = step >= 0 ? ` It goes in at step ${step + 1}.` : "";
 
   if (!ing.amount?.trim() && !parsed) return `The recipe doesn't give an amount for ${displayName(ing)}, so add it to taste.${where}`;
-  if (!parsed) return `You need ${amountText(ing)}.${where}`;
+  if (!parsed) return `You'll need ${amountText(ing)}.${where}`;
 
   const qty = parsed.qty * factor;
   const unitPart = parsed.unit ? unitLabel(parsed.unit, qty) : "";
   const tail = fromAmount ? `${unitPart || parsed.rest} ${ing.name}` : `${unitPart} ${parsed.rest}`;
   const scaledText = factor === 1 ? amountText(ing) : `${prettyQty(qty)} ${tail}`.replace(/\s+/g, " ").trim();
-  const lead = factor === 1 ? `You need ${scaledText}.` : `${factor === 2 ? "Doubled" : factor === 3 ? "Tripled" : "Halved"}, that's ${scaledText}.`;
+  const lead = factor === 1 ? `You'll need ${niceAmount(ing)}.` : `${factor === 2 ? "Doubled" : factor === 3 ? "Tripled" : "Halved"}, that's ${scaledText}.`;
 
   if (want && parsed.unit && want !== parsed.unit) {
     const converted = (qty * IN_TSP[parsed.unit]) / IN_TSP[want];
     if (want === "ml") return `${lead} That's about ${Math.round(converted / 5) * 5} ml.${where}`;
-    return `${lead} That's ${prettyQty(converted)} ${unitLabel(want, converted)}.${where}`;
+    return `${lead} In ${UNIT_NAMES[want][1]}, that's ${prettyQty(converted)}.${where}`;
   }
   return `${lead}${where}`;
 }
@@ -287,18 +311,18 @@ function answerSwap(recipe: Recipe, q: string): string {
   }
 
   const item = found?.name ?? (ing ? ingredientWords(ing.name).join(" ") : target);
-  const usesIt = ing?.amount?.trim() ? ` The recipe calls for ${amountText(ing)}.` : "";
+  const usesIt = ing?.amount?.trim() ? ` The recipe calls for ${niceAmount(ing)}.` : "";
 
   if (!found) {
-    if (!item) return "Which ingredient do you need a swap for?";
-    return `I don't have a swap saved for ${item}. If it's a small amount, like a garnish or a pinch, you can usually leave it out.${usesIt}`;
+    if (!item) return "Sure, which ingredient do you need a swap for?";
+    return `Hmm, I don't have a good swap for ${item}. If it's only a little, like a garnish or a pinch, you can usually leave it out.${usesIt}`;
   }
 
   const styles = foodStyles(recipe);
   const style = styles.find((s) => found!.swap.for?.[s]);
   const advice = style ? found.swap.for![style]! : found.swap.general;
-  const why = !style ? "" : style === "baking" ? "Since you're baking: " : `For this ${cuisineLabel(recipe, style)} dish: `;
-  return `No ${item}? ${why}${advice}${usesIt}`;
+  const why = !style ? "" : style === "baking" ? "Since you're baking, here's what works best. " : `Since this is ${/^[AEIOU]/.test(cuisineLabel(recipe, style)) ? "an" : "a"} ${cuisineLabel(recipe, style)} dish, here's what works best. `;
+  return `${pick(["No problem.", "That's okay.", "Easy fix."])} ${why}${advice}${usesIt}`;
 }
 
 /** The thing after "instead of" / "don't have", for when nothing matched. */
@@ -422,8 +446,49 @@ function answerTime(recipe: Recipe, q: string, ctx: HelperContext): string {
 // ---------------------------------------------------------------------------
 // Steps and timer
 
-function readStep(recipe: Recipe, i: number) {
-  return `Step ${i + 1} of ${recipe.instructions.length}: ${recipe.instructions[i]}`;
+function readStep(recipe: Recipe, i: number, ctx?: HelperContext) {
+  const last = i === recipe.instructions.length - 1 && i > 0;
+  let text = `${last ? "Last step! " : ""}Step ${i + 1}. ${recipe.instructions[i]}`;
+  const sentence = sentenceWithTime(recipe.instructions[i]);
+  const m = sentence?.match(TIME_PHRASE);
+  if (ctx?.canStartTimer && m && !/hour|hr/i.test(m[2])) {
+    const n = Number(m[1].split(/\s*(?:-|–|to)\s*/).pop());
+    if (n > 0) text += `\nWant a ${n} minute timer? Just say "start the timer."`;
+  }
+  return text;
+}
+
+const GROUPS: [string, string][] = [
+  ["produce", "Produce"],
+  ["meat", "Meat and fish"],
+  ["dairy", "From the fridge"],
+  ["frozen", "From the freezer"],
+  ["bakery", "Bread"],
+  ["pantry", "From the pantry"],
+  ["spices", "From the spice rack"],
+  ["beverages", "Drinks"],
+  ["other", "Also"],
+];
+
+/** What to set out before cooking: names only, grouped by where they live. */
+function gatherList(recipe: Recipe): string {
+  const seen = new Set<string>();
+  const items = recipe.ingredients
+    .map((ing) => ({ ing, name: displayName(ing) }))
+    .filter(({ name }) => name && !seen.has(name) && seen.add(name));
+  if (items.length === 0) return "This recipe doesn't have any ingredients listed.";
+
+  const lines = [`Let's get everything out! You'll need ${items.length} ${items.length === 1 ? "thing" : "things"}.`];
+  const groups = GROUPS.map(([cat, label]) => ({ label, names: items.filter(({ ing }) => (ing.category || "other") === cat).map((i) => i.name) }))
+    .filter((g) => g.names.length);
+  const known = items.filter(({ ing }) => GROUPS.some(([cat]) => cat === (ing.category || "other"))).length;
+  if (groups.length <= 1 || known < items.length) {
+    lines.push(`${joinNatural(items.map((i) => i.name))}.`);
+  } else {
+    for (const g of groups) lines.push(`${g.label}: ${joinNatural(g.names)}.`);
+  }
+  lines.push(`That's everything. Say "read the steps" when you're ready to cook.`);
+  return lines.join("\n");
 }
 
 function parseNumber(text: string): number | undefined {
@@ -436,7 +501,7 @@ function parseNumber(text: string): number | undefined {
 }
 
 function answerTimer(q: string, ctx: HelperContext, recipe: Recipe): HelperAnswer {
-  if (!ctx.canStartTimer) return { text: "Timers work in Cooking Mode. Tap Start Cooking Mode, then ask me again." };
+  if (!ctx.canStartTimer) return { text: "I can set timers in Cooking Mode. Tap Start Cooking Mode, then ask me again." };
   let minutes: number | undefined;
   if (/half an hour|half hour/.test(q)) minutes = 30;
   else if (/\b(hour|hours)\b/.test(q)) minutes = (parseNumber(q.replace(/\ban hour\b/, "1 hour")) ?? 1) * 60;
@@ -449,8 +514,8 @@ function answerTimer(q: string, ctx: HelperContext, recipe: Recipe): HelperAnswe
       minutes = /hour|hr/i.test(m[2]) ? n * 60 : n;
     }
   }
-  if (!minutes) return { text: "How many minutes should I set the timer for?" };
-  return { text: `Timer set for ${minutes} minute${minutes === 1 ? "" : "s"}.`, action: { type: "timer", minutes } };
+  if (!minutes) return { text: "Sure, for how many minutes?" };
+  return { text: `Okay, ${minutes} minute timer started. I'll chime when it's done.`, action: { type: "timer", minutes } };
 }
 
 // ---------------------------------------------------------------------------
@@ -459,14 +524,33 @@ function answerTimer(q: string, ctx: HelperContext, recipe: Recipe): HelperAnswe
 export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext): HelperAnswer {
   const q = clean(raw);
   const steps = recipe.instructions.length;
-  if (!q) return { text: "I didn't catch that. Try again?" };
+  if (!q) return { text: "Sorry, I didn't catch that. Could you say it again?" };
 
   // Stopping and thanks
   if (/^(stop|stop listening|that's all|that's it|i'm done|im done|done|bye|goodbye|never mind|nevermind|cancel)$/.test(q) || /\bstop listening\b/.test(q)) {
-    return { text: "Okay. Tap the mic if you need me.", action: { type: "stop" } };
+    return { text: "Okay, I'll be quiet. Tap the mic whenever you need me.", action: { type: "stop" } };
   }
-  if (/^(thanks|thank you|thank you so much|perfect|great|got it|ok|okay|cool)$/.test(q)) {
-    return { text: "You're welcome!" };
+  if (/^(thanks|thank you|thank you so much|thanks so much|perfect|great|awesome|got it|ok|okay|cool|nice)$/.test(q)) {
+    return { text: pick(["You're welcome!", "Happy to help!", "Anytime!"]) };
+  }
+  if (/^(hi|hello|hey|hey there|good morning|good evening)$/.test(q)) {
+    return { text: "Hi! I can help you gather ingredients, read the steps, or answer a question." };
+  }
+
+  // Mise en place: what to set out, names only
+  if (
+    /\b(gather|mise en place|meez|get (everything )?out|pull out|set out|lay out|take out|what do i need|what ingredients|which ingredients|list (the |of )?ingredients|(read|tell) me (the )?ingredients|read (the )?ingredients|ingredient list|what goes in)\b/.test(q) &&
+    !/\b(amount|amounts|how much|measure)\b/.test(q)
+  ) {
+    return { text: gatherList(recipe) };
+  }
+
+  // Read the steps from the top
+  if (steps > 0 && /\b(read (me )?(the |all the )?steps|walk me through|let'?s (start|cook|begin)|start cooking|from the (top|beginning|start)|start over|how do i make)\b/.test(q)) {
+    return {
+      text: `Okay, let's cook! There ${steps === 1 ? "is 1 step" : `are ${steps} steps`}.\n${readStep(recipe, 0, ctx)}\nSay "next" when you're ready, or ask me anything.`,
+      action: { type: "goToStep", step: 0 },
+    };
   }
 
   // Timer
@@ -475,15 +559,15 @@ export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext):
   // Steps
   if (steps > 0) {
     if (/\b(next step|what'?s next|do next|go next|go forward|then what|what now|what do i do now)\b|^(next|okay next|ok next|next one)$/.test(q)) {
-      if (ctx.step >= steps - 1) return { text: "That was the last step. Enjoy!" };
-      return { text: readStep(recipe, ctx.step + 1), action: { type: "goToStep", step: ctx.step + 1 } };
+      if (ctx.step >= steps - 1) return { text: "That was the last step. You did it! Enjoy." };
+      return { text: readStep(recipe, ctx.step + 1, ctx), action: { type: "goToStep", step: ctx.step + 1 } };
     }
     if (/\b(previous step|last step i did|go back|step back|back a step)\b|^(back|previous)$/.test(q)) {
       const s = Math.max(0, ctx.step - 1);
-      return { text: readStep(recipe, s), action: { type: "goToStep", step: s } };
+      return { text: readStep(recipe, s, ctx), action: { type: "goToStep", step: s } };
     }
     if (/\b(repeat|say that again|say it again|read (it|that|this) again|what was that|current step|what step|which step|where am i|read (the|this) step)\b/.test(q)) {
-      return { text: readStep(recipe, Math.min(ctx.step, steps - 1)) };
+      return { text: readStep(recipe, Math.min(ctx.step, steps - 1), ctx) };
     }
     const numbered = q.match(/\bstep (\d+|[a-z]+)\b/);
     const ordinal = q.match(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|final) step\b/);
@@ -492,7 +576,7 @@ export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext):
       if (numbered) n = /^\d+$/.test(numbered[1]) ? Number(numbered[1]) : NUMBER_WORDS[numbered[1]];
       if (ordinal) n = /last|final/.test(ordinal[1]) ? steps : ORDINALS[ordinal[1]];
       if (n && n >= 1 && n <= steps && !/\b(how long|how much|temperature)\b/.test(q)) {
-        return { text: readStep(recipe, n - 1), action: { type: "goToStep", step: n - 1 } };
+        return { text: readStep(recipe, n - 1, ctx), action: { type: "goToStep", step: n - 1 } };
       }
       if (n && n > steps) return { text: `This recipe has ${steps} steps.` };
     }
@@ -519,10 +603,10 @@ export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext):
   }
 
   // The ingredient list
-  if (/\b(what|which|list|read) (the )?ingredients\b|\bingredient list\b|\bwhat do i need\b|\bwhat goes in\b/.test(q)) {
-    const list = recipe.ingredients.map((i) => amountText(i));
-    if (list.length === 0) return { text: "This recipe doesn't have ingredients listed." };
-    return { text: `You need ${list.length} things: ${list.join(", ")}.` };
+  // All the amounts at once
+  if (/\bingredients\b/.test(q) && /\b(amount|amounts|how much|measure)\b/.test(q)) {
+    if (recipe.ingredients.length === 0) return { text: "This recipe doesn't have ingredients listed." };
+    return { text: ["Here's everything with amounts.", ...recipe.ingredients.map((i) => `${niceAmount(i)}.`)].join("\n") };
   }
 
   // Amounts: "how many tablespoons of salt?", "do I need eggs?"
@@ -531,7 +615,7 @@ export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext):
 
   if (/\b(do i need|is there|does it (have|need|use)|does this (have|need|use))\b/.test(q)) {
     const item = questionWords(q).join(" ");
-    if (item) return { text: `There's no ${item} in this recipe.` };
+    if (item) return { text: `Nope, there's no ${item} in this recipe.` };
   }
 
   // A swap question without the usual words: "basil?" when there's no basil
@@ -539,7 +623,7 @@ export function answerQuestion(recipe: Recipe, raw: string, ctx: HelperContext):
   if (swap && /\b(what can i use|what else|can i use)\b/.test(q)) return { text: answerSwap(recipe, q) };
 
   return {
-    text: "Sorry, I'm not sure. You can ask how much of something you need, the oven temperature, how long a step takes, what's next, or what to use instead of an ingredient.",
+    text: `Hmm, I'm not sure about that one. You can ask me to gather the ingredients, read the steps, how much of something you need, the oven temperature, or what to use instead of an ingredient.`,
   };
 }
 

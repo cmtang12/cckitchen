@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Send, X } from "lucide-react";
+import { ListOrdered, Mic, Send, ShoppingBasket, X } from "lucide-react";
 import type { Recipe } from "../types";
 import { CatMark } from "./CatMark";
-import { answerQuestion, exampleQuestions, forSpeech, type HelperAnswer } from "../utils/kitchenHelper";
+import { answerQuestion, forSpeech } from "../utils/kitchenHelper";
 
-// Ask about the recipe out loud: "how much salt?", "what temperature?", "no basil,
-// what can I use?". Uses the phone's own speech: nothing is sent to an AI service.
-//
-// Hands-free: once open, it listens, answers out loud, then listens again. It
-// pauses after a minute of quiet, or when you say "stop" or tap the mic.
+// A hands-free kitchen helper for one recipe. Two quick options (gather the
+// ingredients, read the steps), or just ask: "how much salt?", "no basil, what
+// can I use?". It talks back, then listens again, until you say "stop" or it's
+// quiet for a minute. Uses the phone's own voice: nothing goes to an AI service.
 
 const QUIET_LIMIT = 60_000;
 
@@ -39,24 +38,38 @@ function problemText(error: string) {
 const SpeechRecognitionImpl: any =
   typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : undefined;
 
-/**
- * Call from the tap that opens the helper. Phones only let a page talk after a
- * tap, so this says nothing once to unlock speaking.
- */
 /** Recipes are in English, so listen and speak in English even if the phone isn't. */
 const ENGLISH =
   (typeof navigator !== "undefined" && navigator.languages?.find((l) => l.toLowerCase().startsWith("en"))) || "en-US";
 
-let speechPrimed = false;
+// --- The voice -------------------------------------------------------------
+
+/** The most natural English voice the phone has (enhanced voices first). */
+function pickVoice(): SpeechSynthesisVoice | undefined {
+  const voices = window.speechSynthesis?.getVoices?.() ?? [];
+  const english = voices.filter((v) => v.lang?.toLowerCase().startsWith("en"));
+  const liked = ["samantha", "ava", "allison", "susan", "zoe", "serena", "karen", "moira", "google us english", "aria", "jenny"];
+  const score = (v: SpeechSynthesisVoice) => {
+    const name = v.name.toLowerCase();
+    let s = 0;
+    if (/premium|enhanced|natural|neural/.test(name)) s += 4;
+    const i = liked.findIndex((n) => name.includes(n));
+    if (i >= 0) s += 3 - i * 0.1;
+    if (v.lang.replace("_", "-").toLowerCase() === ENGLISH.toLowerCase()) s += 1;
+    if (/compact|eloquence|bad news|bells|bubbles|cellos|jester|organ|trinoids|whisper|zarvox|superstar|wobble|albert|bahh|boing|fred|junior|ralph|grandma|grandpa|rocko|shelley|flo|reed|sandy|eddy/.test(name)) s -= 5;
+    return s;
+  };
+  return english.sort((a, b) => score(b) - score(a))[0];
+}
+
+/** Loads the voice list early (some phones fill it in a moment later). */
 export function primeSpeech() {
-  if (speechPrimed) return;
-  speechPrimed = true;
   try {
-    const u = new SpeechSynthesisUtterance("");
-    u.volume = 0;
-    window.speechSynthesis?.speak(u);
+    window.speechSynthesis?.getVoices();
   } catch {}
 }
+
+// --- The panel -------------------------------------------------------------
 
 interface VoiceHelperProps {
   recipe: Recipe;
@@ -74,6 +87,8 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const [exchange, setExchange] = useState<{ question: string; answer: string } | null>(null);
   const [typed, setTyped] = useState("");
   const [problem, setProblem] = useState("");
+  const [details, setDetails] = useState("");
+  const [readingSteps, setReadingSteps] = useState(false);
 
   // Speech callbacks outlive renders, so they read the latest values from refs.
   const props = useRef({ recipe, onGoToStep, onStartTimer });
@@ -86,14 +101,15 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const isOpen = useRef(false);
   const handsFree = useRef(false);
   const blocked = useRef(false);
+  const greeted = useRef(false);
   const lastActive = useRef(Date.now());
   const recognition = useRef<any>(null);
   const restart = useRef<number | null>(null);
   const watchdog = useRef<number | null>(null);
   const failures = useRef(0);
+  const speakRun = useRef(0);
   // True from a tap on the mic until the mic is really on, so a failure on the way gets explained.
   const tapped = useRef(false);
-  const [details, setDetails] = useState("");
   const log = useRef<string[]>([]);
   const note = (event: string) => {
     log.current = [...log.current.slice(-7), event];
@@ -114,6 +130,14 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     }
   };
 
+  const stopSpeaking = () => {
+    speakRun.current += 1;
+    const synth = window.speechSynthesis;
+    // Only cancel when something is playing: on iPhone a cancel right before
+    // speaking can swallow what comes next.
+    if (synth && (synth.speaking || synth.pending)) synth.cancel();
+  };
+
   const listen = () => {
     if (!SpeechRecognitionImpl || !isOpen.current || blocked.current) return;
     if (Date.now() - lastActive.current > QUIET_LIMIT) {
@@ -132,10 +156,10 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     let failed = "";
 
     const giveUp = (error: string) => {
+      note(`gave up: ${error}`);
       handsFree.current = false;
       stopListening();
       setHeard("");
-      note(`gave up: ${error}`);
       if (tapped.current || error === "not-allowed" || error === "service-not-allowed") {
         setProblem(problemText(error));
         setDetails(log.current.join(" → "));
@@ -177,8 +201,8 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
       setHeard(finalText || interim);
     };
     rec.onerror = (e: any) => {
-      // Hearing nothing is normal while cooking: just listen again.
       note(`error: ${e.error}${e.message ? ` (${e.message})` : ""}`);
+      // Hearing nothing is normal while cooking: just listen again.
       if (e.error === "no-speech" || e.error === "aborted") return;
       failed = e.error || "unknown";
       // Permission refused: say so now. iPhones don't always send "end" after this.
@@ -189,13 +213,13 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
       recognition.current = null;
       if (!isOpen.current) return;
       if (finalText.trim()) {
-        ask(finalText);
+        ask(finalText, false);
         return;
       }
       if (failed) {
         failures.current += 1;
         // A one-off hiccup gets a retry; the same failure again means stop and say why.
-        if (failed === "not-allowed" || failed === "service-not-allowed" || failures.current >= 2) return giveUp(failed);
+        if (failures.current >= 2) return giveUp(failed);
       }
       if (handsFree.current && !blocked.current) {
         restart.current = window.setTimeout(listen, 300);
@@ -215,56 +239,89 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
         if (!started && recognition.current === rec) giveUp("no-start");
       }, 8000);
     } catch (err: any) {
-      note(`start failed: ${err?.name || ""} ${err?.message || ""}`.trim());
+      note(`start failed: ${`${err?.name || ""} ${err?.message || ""}`.trim()}`);
       giveUp(err?.name === "NotAllowedError" ? "not-allowed" : "no-start");
     }
   };
 
+  /** Says the answer a line at a time (long text in one go gets cut off on some phones). */
   const speak = (text: string, then: () => void) => {
     const synth = window.speechSynthesis;
-    if (!synth) return then();
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      then();
-    };
-    synth.cancel();
-    const u = new SpeechSynthesisUtterance(forSpeech(text));
-    u.lang = ENGLISH;
-    u.onend = finish;
-    u.onerror = finish;
+    if (!synth || typeof SpeechSynthesisUtterance === "undefined") return then();
+    stopSpeaking();
+    const run = speakRun.current;
+    const lines = forSpeech(text).split("\n").map((l) => l.trim()).filter(Boolean);
+    const voice = pickVoice();
     setStatus("speaking");
-    synth.speak(u);
-    // Some phones never report that speaking ended; don't get stuck.
-    window.setTimeout(finish, 2500 + text.length * 90);
+
+    const sayLine = (i: number) => {
+      if (run !== speakRun.current || !isOpen.current) return;
+      if (i >= lines.length) return then();
+      let done = false;
+      const next = () => {
+        if (done) return;
+        done = true;
+        // A short breath between lines sounds less like a machine.
+        window.setTimeout(() => sayLine(i + 1), 250);
+      };
+      const u = new SpeechSynthesisUtterance(lines[i]);
+      u.lang = voice?.lang || ENGLISH;
+      if (voice) u.voice = voice;
+      u.rate = 1;
+      u.pitch = 1;
+      u.onend = next;
+      u.onerror = next;
+      synth.speak(u);
+      // Some phones never report that speaking ended; don't get stuck.
+      window.setTimeout(next, 2000 + lines[i].length * 85);
+    };
+    sayLine(0);
   };
 
-  const ask = (question: string) => {
+  /** fromTap: asked with a tap (a button or typing), which also lets the phone talk. */
+  const ask = (question: string, fromTap: boolean) => {
     const q = question.trim();
     if (!q) return;
     lastActive.current = Date.now();
+    const wasListening = !!recognition.current;
     stopListening();
     setHeard("");
+    setProblem("");
+    setDetails("");
     const { recipe, onGoToStep, onStartTimer } = props.current;
-    const answer: HelperAnswer = answerQuestion(recipe, q, { step: step.current, canStartTimer: !!onStartTimer });
+    const answer = answerQuestion(recipe, q, { step: step.current, canStartTimer: !!onStartTimer });
 
     const action = answer.action;
     if (action?.type === "goToStep") {
       step.current = action.step;
+      setReadingSteps(true);
       onGoToStep?.(action.step);
     } else if (action?.type === "timer") {
       onStartTimer?.(action.minutes);
     } else if (action?.type === "stop") {
       handsFree.current = false;
+      setReadingSteps(false);
     }
 
     setExchange({ question: q, answer: answer.text });
-    speak(answer.text, () => {
+    const after = () => {
       if (!isOpen.current) return;
       if (handsFree.current) listen();
       else setStatus(SpeechRecognitionImpl ? (blocked.current ? "blocked" : "idle") : "unsupported");
-    });
+    };
+    // Give the mic a moment to let go before talking, or the phone may stay silent.
+    // A tap must speak right away, though: that's what lets the phone talk at all.
+    if (wasListening && !fromTap) window.setTimeout(() => speak(answer.text, after), 300);
+    else speak(answer.text, after);
+  };
+
+  /** One of the big buttons, or a typed question: answer and keep the conversation going. */
+  const askFromTap = (question: string) => {
+    blocked.current = false;
+    failures.current = 0;
+    greeted.current = true;
+    handsFree.current = !!SpeechRecognitionImpl;
+    ask(question, true);
   };
 
   const tapMic = () => {
@@ -275,7 +332,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
       setStatus("idle");
       return;
     }
-    window.speechSynthesis?.cancel();
+    stopSpeaking();
     blocked.current = false;
     failures.current = 0;
     setProblem("");
@@ -284,57 +341,66 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     tapped.current = true;
     handsFree.current = true;
     lastActive.current = Date.now();
-    // Start the mic right away, inside the tap: iPhones only allow it then.
+    if (!greeted.current) {
+      // Saying hello from the tap is what allows the phone to talk later,
+      // and it feels more like someone's there. Then it listens.
+      greeted.current = true;
+      speak("Hi! What do you need?", () => isOpen.current && handsFree.current && listen());
+      return;
+    }
     listen();
   };
 
-  // Start listening when opened; stop everything when closed.
+  // Reset when opened; stop everything when closed.
   useEffect(() => {
     isOpen.current = open;
     if (open) {
+      primeSpeech();
       setExchange(null);
       setHeard("");
       setTyped("");
       setProblem("");
+      setDetails("");
+      setReadingSteps(false);
       blocked.current = false;
+      greeted.current = false;
       failures.current = 0;
       lastActive.current = Date.now();
-      setDetails("");
-      // The mic starts from a tap on the mic button: iPhones only allow it from
-      // a tap, and starting it while the panel opens made it fail there.
+      // The mic starts from a tap (on the mic or an option): iPhones only allow it then.
       handsFree.current = false;
     } else {
       handsFree.current = false;
       stopListening();
-      window.speechSynthesis?.cancel();
+      stopSpeaking();
       setStatus(SpeechRecognitionImpl ? "idle" : "unsupported");
     }
     return () => {
       isOpen.current = false;
       stopListening();
-      window.speechSynthesis?.cancel();
+      stopSpeaking();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   if (!open) return null;
 
-  const examples = exampleQuestions(recipe);
   const statusText = {
-    listening: "Listening…",
+    listening: readingSteps ? "Listening… say “next”, “repeat”, or ask anything" : "Listening…",
     starting: "Starting the mic…",
-    speaking: "Answering… tap the mic to cut in",
-    idle: "Tap the mic to ask",
+    speaking: "Talking… tap the mic to cut in",
+    idle: exchange ? "Tap the mic to keep going" : "Tap the mic to talk",
     unsupported: "Voice isn't available in this browser. Type your question instead.",
-    blocked: "Allow the microphone to ask out loud, or type your question.",
+    blocked: "Your phone isn't letting websites use speech recognition.",
   }[status];
 
   const submitTyped = () => {
     if (!typed.trim()) return;
     const q = typed;
     setTyped("");
-    ask(q);
+    askFromTap(q);
   };
+
+  const lines = exchange?.answer.split("\n") ?? [];
 
   return (
     <div
@@ -344,39 +410,67 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     >
       <div
         role="dialog"
-        aria-label="Ask about this recipe"
+        aria-label="Kitchen helper"
         className="pointer-events-auto max-w-xl mx-auto bg-card rounded-3xl border border-border/60 shadow-[0_8px_32px_rgba(120,60,30,0.18)] p-5"
       >
         <div className="flex items-center gap-2.5">
           <CatMark className="w-8 h-8 text-primary shrink-0" counter={false} />
-          <p className="font-semibold text-foreground flex-1 truncate">Ask about this recipe</p>
+          <p className="font-semibold text-foreground flex-1 truncate">Kitchen helper</p>
           <button onClick={onClose} className="w-9 h-9 -mr-1.5 rounded-full flex items-center justify-center text-muted-foreground hover:bg-muted" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="mt-3 min-h-[3.5rem]" aria-live="polite">
+        <div className="mt-3 max-h-[38vh] overflow-y-auto" aria-live="polite">
           {heard ? (
             <p className="text-lg text-muted-foreground italic">“{heard}”</p>
           ) : exchange ? (
             <>
               <p className="text-sm text-muted-foreground">“{exchange.question}”</p>
-              <p className="mt-1 text-lg leading-snug text-foreground">{exchange.answer}</p>
+              <div className="mt-1 space-y-1.5">
+                {lines.map((line, i) => (
+                  <p key={i} className={`leading-snug text-foreground ${lines.length > 3 ? "text-base" : "text-lg"}`}>
+                    {line}
+                  </p>
+                ))}
+              </div>
             </>
           ) : (
-            <div className="flex flex-wrap gap-2">
-              {examples.map((q) => (
+            <>
+              <p className="text-foreground">Hi! What would you like to do?</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
                 <button
-                  key={q}
-                  onClick={() => ask(q)}
-                  className="text-sm rounded-full px-3 py-1.5 bg-muted/70 text-foreground hover:bg-muted"
+                  onClick={() => askFromTap("Gather the ingredients")}
+                  className="flex flex-col items-start gap-1.5 rounded-2xl bg-primary/[0.07] hover:bg-primary/10 p-3.5 text-left"
                 >
-                  {q}
+                  <ShoppingBasket className="w-5 h-5 text-primary" />
+                  <span className="text-[15px] font-medium text-foreground leading-tight">Gather ingredients</span>
+                  <span className="text-xs text-muted-foreground leading-snug">What to set out, no amounts</span>
                 </button>
-              ))}
-            </div>
+                <button
+                  onClick={() => askFromTap("Read the steps")}
+                  className="flex flex-col items-start gap-1.5 rounded-2xl bg-primary/[0.07] hover:bg-primary/10 p-3.5 text-left"
+                >
+                  <ListOrdered className="w-5 h-5 text-primary" />
+                  <span className="text-[15px] font-medium text-foreground leading-tight">Read the steps</span>
+                  <span className="text-xs text-muted-foreground leading-snug">One at a time, say “next”</span>
+                </button>
+              </div>
+              <p className="mt-3 text-sm text-muted-foreground">Or just ask, like “No basil, what can I use?”</p>
+            </>
           )}
         </div>
+
+        {exchange && !heard && (
+          <div className="mt-3 flex gap-2">
+            <button onClick={() => askFromTap("Gather the ingredients")} className="inline-flex items-center gap-1.5 text-sm rounded-full px-3 py-1.5 bg-muted/70 text-foreground hover:bg-muted">
+              <ShoppingBasket className="w-4 h-4 text-primary" /> Gather ingredients
+            </button>
+            <button onClick={() => askFromTap("Read the steps")} className="inline-flex items-center gap-1.5 text-sm rounded-full px-3 py-1.5 bg-muted/70 text-foreground hover:bg-muted">
+              <ListOrdered className="w-4 h-4 text-primary" /> Read the steps
+            </button>
+          </div>
+        )}
 
         <div className="mt-4 flex items-center gap-3">
           {SpeechRecognitionImpl && (
@@ -385,7 +479,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
               className={`relative shrink-0 w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
                 status === "listening" || status === "starting" ? "bg-primary text-primary-foreground" : "bg-primary/10 text-primary"
               }`}
-              aria-label={status === "listening" ? "Stop listening" : "Ask out loud"}
+              aria-label={status === "listening" ? "Stop listening" : "Talk"}
             >
               {status === "listening" && <span className="absolute inset-0 rounded-full bg-primary/40 animate-ping" />}
               <Mic className="relative w-6 h-6" />
@@ -394,9 +488,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
           <div className="min-w-0">
             <p className={`text-sm ${problem ? "text-[#b4533c]" : "text-muted-foreground"}`}>{problem || statusText}</p>
             {status === "blocked" && (
-              <p className="mt-1 text-sm text-muted-foreground">
-                You can still talk: tap the box below, then the mic on your keyboard.
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">You can still talk: tap the box below, then the mic on your keyboard.</p>
             )}
             {problem && details && <p className="mt-1 text-xs text-muted-foreground break-words">Details: {details}</p>}
           </div>
@@ -416,7 +508,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
               // Typing instead: stop listening so it doesn't hear the keyboard.
               handsFree.current = false;
               stopListening();
-              if (status === "listening") setStatus("idle");
+              if (status === "listening" || status === "starting") setStatus("idle");
             }}
             placeholder="Or type a question"
             className="flex-1 h-10 rounded-full bg-muted/60 px-4 text-[16px] text-foreground placeholder:text-muted-foreground outline-none focus:ring-2 focus:ring-primary/30"
