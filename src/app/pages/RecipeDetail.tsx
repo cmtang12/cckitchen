@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { SaveToMealPlanDialog } from "../components/SaveToMealPlanDialog";
 import { RecipePairingsManager } from "../components/RecipePairingsManager";
 import { CookingMode } from "../components/CookingMode";
+import { VoiceHelper, primeSpeech } from "../components/VoiceHelper";
 import { formatCookingTime } from "../utils/formatTime";
 import {
   Clock,
@@ -32,6 +33,7 @@ import {
   Trash2,
   UtensilsCrossed,
   Play,
+  Mic,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -62,6 +64,7 @@ export function RecipeDetail() {
   const [showSaveDialog, setShowSaveDialog] = useState(false);
   const [showCookingMode, setShowCookingMode] = useState(false);
   const [cookWithLily, setCookWithLily] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
   const [lilySkills, setLilySkills] = useState(loadLilySkills);
   useEffect(() => {
     fetchLilySkills().then(setLilySkills);
@@ -1006,17 +1009,35 @@ export function RecipeDetail() {
         </div>
       </Card>
 
-      {/* Play Cooking Mode Button - Prominent CTA */}
-      <div className="mb-6">
+      {/* Play Cooking Mode Button - Prominent CTA, with Ask beside it */}
+      <div className="mb-6 flex gap-3">
         <Button
-          onClick={() => setShowCookingMode(true)}
+          onClick={() => {
+            setShowVoice(false);
+            setShowCookingMode(true);
+          }}
           size="lg"
-          className="w-full bg-primary hover:bg-primary/90 text-primary-foreground rounded-full transition-all"
+          className="flex-1 bg-primary hover:bg-primary/90 text-primary-foreground rounded-full transition-all"
         >
           <Play className="w-5 h-5 mr-2 fill-current" />
           Start Cooking Mode
         </Button>
+        <Button
+          onClick={() => {
+            primeSpeech();
+            setShowVoice(true);
+          }}
+          size="lg"
+          variant="outline"
+          className="rounded-full px-5"
+          aria-label="Ask about this recipe"
+        >
+          <Mic className="w-5 h-5 mr-1.5" />
+          Ask
+        </Button>
       </div>
+
+      <VoiceHelper recipe={recipe} open={showVoice && !showCookingMode} onClose={() => setShowVoice(false)} />
 
       {/* Content Grid */}
       <div className="grid lg:grid-cols-3 gap-6">

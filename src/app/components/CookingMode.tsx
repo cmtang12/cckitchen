@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./ui/button";
 import { Switch } from "./ui/switch";
 import { Recipe } from "../types";
-import { X, ChevronLeft, ChevronRight, Timer, Pause, Play, Flame } from "lucide-react";
+import { X, ChevronLeft, ChevronRight, Timer, Pause, Play, Flame, Mic } from "lucide-react";
 import { ScrollArea } from "./ui/scroll-area";
 import { CatMark } from "./CatMark";
 import { LilySkillsSheet } from "./LilySkillsSheet";
+import { VoiceHelper, primeSpeech } from "./VoiceHelper";
 import { recipeAPI } from "../services/api";
 import { toast } from "sonner";
 import {
@@ -64,6 +65,7 @@ export function CookingMode({ recipe: initialRecipe, onClose, startWithLily = fa
   // -1 is Lily's job list, shown before step 1 when cooking with Lily
   const [currentStep, setCurrentStep] = useState(startWithLily ? -1 : 0);
   const [showIngredients, setShowIngredients] = useState(false);
+  const [showVoice, setShowVoice] = useState(false);
 
   // One kitchen timer, kept across steps
   const [timerLeft, setTimerLeft] = useState<number | null>(null);
@@ -165,6 +167,19 @@ export function CookingMode({ recipe: initialRecipe, onClose, startWithLily = fa
               {timerLeft === 0 ? "Done" : formatClock(timerLeft)}
             </button>
           )}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              primeSpeech();
+              setShowVoice(!showVoice);
+            }}
+            className={`rounded-full ${showVoice ? "bg-primary/10 text-primary" : ""}`}
+            aria-label="Ask about this recipe"
+            title="Ask about this recipe"
+          >
+            <Mic className="w-5 h-5" />
+          </Button>
           <Button variant="ghost" size="icon" onClick={onClose} className="rounded-full" aria-label="Close">
             <X className="w-5 h-5" />
           </Button>
@@ -363,6 +378,18 @@ export function CookingMode({ recipe: initialRecipe, onClose, startWithLily = fa
           </ScrollArea>
         </div>
       )}
+
+      <VoiceHelper
+        recipe={recipe}
+        open={showVoice}
+        onClose={() => setShowVoice(false)}
+        currentStep={Math.max(0, currentStep)}
+        onGoToStep={(i) => {
+          setShowIngredients(false);
+          setCurrentStep(i);
+        }}
+        onStartTimer={startTimer}
+      />
 
       <LilySkillsSheet open={showSkills} onOpenChange={setShowSkills} skills={skills} onChange={updateSkills} />
     </div>
