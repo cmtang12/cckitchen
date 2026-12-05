@@ -62,6 +62,9 @@ function pickVoice(): SpeechSynthesisVoice | undefined {
   return english.sort((a, b) => score(b) - score(a))[0];
 }
 
+/** Set when the chosen voice made no sound, so the phone's default is used after that. */
+let voiceBroken = false;
+
 /** Loads the voice list early (some phones fill it in a moment later). */
 export function primeSpeech() {
   try {
@@ -89,6 +92,8 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const [problem, setProblem] = useState("");
   const [details, setDetails] = useState("");
   const [readingSteps, setReadingSteps] = useState(false);
+  // Set (to the details) when the phone made no sound for an answer.
+  const [silent, setSilent] = useState("");
 
   // Speech callbacks outlive renders, so they read the latest values from refs.
   const props = useRef({ recipe, onGoToStep, onStartTimer });
@@ -108,6 +113,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
   const watchdog = useRef<number | null>(null);
   const failures = useRef(0);
   const speakRun = useRef(0);
+  const utterances = useRef<SpeechSynthesisUtterance[]>([]);
   // True from a tap on the mic until the mic is really on, so a failure on the way gets explained.
   const tapped = useRef(false);
   const log = useRef<string[]>([]);
@@ -132,6 +138,7 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
 
   const stopSpeaking = () => {
     speakRun.current += 1;
+    utterances.current = [];
     const synth = window.speechSynthesis;
     // Only cancel when something is playing: on iPhone a cancel right before
     // speaking can swallow what comes next.
@@ -249,31 +256,87 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
     const synth = window.speechSynthesis;
     if (!synth || typeof SpeechSynthesisUtterance === "undefined") return then();
     stopSpeaking();
+    try { if (synth.paused) synth.resume(); } catch {}
     const run = speakRun.current;
     const lines = forSpeech(text).split("\n").map((l) => l.trim()).filter(Boolean);
-    const voice = pickVoice();
+    const voice = voiceBroken ? undefined : pickVoice();
+    note(`voice: ${voice ? `${voice.name} (${voice.lang})` : "phone default"}`);
     setStatus("speaking");
+    let anyHeard = false;
 
-    const sayLine = (i: number) => {
+    // null means the phone's default voice (also after the chosen one made no sound).
+    const sayLine = (i: number, withVoice: SpeechSynthesisVoice | null = voiceBroken ? null : voice ?? null) => {
       if (run !== speakRun.current || !isOpen.current) return;
       if (i >= lines.length) return then();
+      let started = false;
       let done = false;
-      const next = () => {
+      const timers: number[] = [];
+      const finish = () => {
         if (done) return;
         done = true;
-        // A short breath between lines sounds less like a machine.
-        window.setTimeout(() => sayLine(i + 1), 250);
+        timers.forEach((t) => window.clearTimeout(t));
+        // Wait until the phone has really stopped talking: turning the mic back on
+        // while it's still talking cuts the voice off on iPhone.
+        const waitStart = Date.now();
+        const waitQuiet = () => {
+          if (run !== speakRun.current || !isOpen.current) return;
+          if (synth.speaking && Date.now() - waitStart < 20000) return void window.setTimeout(waitQuiet, 250);
+          // A short breath between lines sounds less like a machine.
+          window.setTimeout(() => sayLine(i + 1), 250);
+        };
+        waitQuiet();
       };
       const u = new SpeechSynthesisUtterance(lines[i]);
-      u.lang = voice?.lang || ENGLISH;
-      if (voice) u.voice = voice;
+      utterances.current.push(u); // iPhones can lose track of an utterance nobody holds on to
+      u.lang = withVoice?.lang || ENGLISH;
+      if (withVoice) {
+        try {
+          u.voice = withVoice;
+        } catch {
+          note("couldn't use that voice");
+          voiceBroken = true;
+        }
+      }
       u.rate = 1;
       u.pitch = 1;
-      u.onend = next;
-      u.onerror = next;
-      synth.speak(u);
+      u.onstart = () => {
+        started = anyHeard = true;
+        setSilent("");
+        if (i === 0) note("talking");
+      };
+      u.onend = finish;
+      u.onerror = (e: any) => {
+        note(`voice error: ${e?.error || "unknown"}`);
+        finish();
+      };
+      try {
+        synth.speak(u);
+      } catch (e: any) {
+        note(`couldn't talk: ${e?.name || e}`);
+      }
+
+      // Nothing after a moment: try the phone's default voice, then say we can't talk.
+      timers.push(
+        window.setTimeout(() => {
+          if (done || started || synth.speaking) return;
+          if (withVoice) {
+            note("no sound with that voice, trying the default");
+            voiceBroken = true;
+            done = true;
+            timers.forEach((t) => window.clearTimeout(t));
+            try { synth.cancel(); } catch {}
+            window.setTimeout(() => sayLine(i, null), 150);
+            return;
+          }
+          if (!anyHeard) {
+            note("no sound");
+            setSilent(log.current.join(" → "));
+          }
+          finish();
+        }, 2500),
+      );
       // Some phones never report that speaking ended; don't get stuck.
-      window.setTimeout(next, 2000 + lines[i].length * 85);
+      timers.push(window.setTimeout(finish, 4000 + lines[i].length * 110));
     };
     sayLine(0);
   };
@@ -491,6 +554,14 @@ export function VoiceHelper({ recipe, open, onClose, currentStep, onGoToStep, on
               <p className="mt-1 text-sm text-muted-foreground">You can still talk: tap the box below, then the mic on your keyboard.</p>
             )}
             {problem && details && <p className="mt-1 text-xs text-muted-foreground break-words">Details: {details}</p>}
+            {silent && (
+              <>
+                <p className="mt-1 text-sm text-[#b4533c]">
+                  I can't talk out loud right now. Check that silent mode is off and the volume is up. You can still read my answers here.
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground break-words">Details: {silent}</p>
+              </>
+            )}
           </div>
         </div>
 
